@@ -1,6 +1,6 @@
 // Bump VERSION on every release, to match APP_VERSION in index.html.
 'use strict';
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const CACHE = 'onething-' + VERSION;
 const LEGACY_CACHE = 'onething-v2'; // cache of the release before update prompts existed
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-512.png'];

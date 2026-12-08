@@ -700,7 +700,7 @@ button.setaside {
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.1'; // keep in step with VERSION in sw.js
+  const APP_VERSION = '1.5.2'; // keep in step with VERSION in sw.js
   const DATA_VERSION = 5;
   const KEY = 'onething.v1';
   const THEME_KEY = 'onething.theme';
@@ -2993,9 +2993,14 @@ button.setaside {
     const list = h('div', { class: 'thr' }, note);
     el.replaceChildren(
       h('div', { class: 'sbar tbar' },
-        h('button', { type: 'button', class: 'text tback', onclick: () => { msMode = 'search'; paintSearch(); } }, icon('chev'), 'Search'),
+        // Opened from an entry ("See the moment"): one tap on Back returns to that entry; Search moves to the right.
+        msReturn
+          ? h('button', { type: 'button', class: 'text tback', onclick: closeMessages }, icon('chev'), 'Back')
+          : h('button', { type: 'button', class: 'text tback', onclick: () => { msMode = 'search'; paintSearch(); } }, icon('chev'), 'Search'),
         title,
-        h('button', { type: 'button', class: 'text sclose', onclick: closeMessages }, 'Close')),
+        msReturn
+          ? h('button', { type: 'button', class: 'text sclose', onclick: () => { msMode = 'search'; paintSearch(); } }, 'Search')
+          : h('button', { type: 'button', class: 'text sclose', onclick: closeMessages }, 'Close')),
       list);
     el.classList.add('tview');
     const st = thr = { dead: false, el, io: null, onScroll: () => {}, first: null, last: null, busy: false, atStart: false, atEnd: false };
