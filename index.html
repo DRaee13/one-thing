@@ -472,6 +472,13 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .optcap .why { display: block; font-size: 15px; color: var(--muted); }
 .opt.good.pressed, .opt.bad.pressed, .opt.dim.pressed, .opt.good:active, .opt.bad:active, .opt.dim:active { transform: none; opacity: 1; }
 .opt.dim.pressed, .opt.dim:active { opacity: .8; }
+.rsel {
+  -webkit-appearance: none; appearance: none; min-height: 44px; padding: 0 12px; border: 0; background: none;
+  color: var(--accent); font: inherit; font-size: 17px; font-weight: 600; width: auto; max-width: 100%;
+  background-image: none; border-radius: 12px;
+}
+select.rsel:focus { box-shadow: none; }
+.item .body > .cap { margin-top: 2px; }
 .passdots { display: flex; justify-content: center; gap: 8px; margin: -4px 0 4px; }
 .passdots i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ring); }
 .passdots i.on { background: var(--accent); border-color: var(--accent); }
@@ -713,7 +720,7 @@ button.setaside {
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.7.0'; // keep in step with VERSION in sw.js
+  const APP_VERSION = '1.8.0'; // keep in step with VERSION in sw.js
   const DATA_VERSION = 5;
   const KEY = 'onething.v1';
   const THEME_KEY = 'onething.theme';
@@ -1301,7 +1308,8 @@ button.setaside {
       promise: a.promise === true,
       wishId: a.wishId != null && a.wishId !== '' ? a.wishId : null,
       dateId: a.dateId != null && a.dateId !== '' ? a.dateId : null,
-      forYear: Number.isInteger(a.forYear) ? a.forYear : null
+      forYear: Number.isInteger(a.forYear) ? a.forYear : null,
+      repeat: oneOf(a.repeat, ['week', '2weeks', 'month', '3months', 'year'])
     })), []);
     out.dates = safe(() => arr(src.dates).map((x) => {
       const c = isObj(x) ? cleanDate(x) : null;
@@ -1444,9 +1452,28 @@ button.setaside {
       onchange: () => { if (/^\d{4}-\d{2}-\d{2}$/.test(input.value)) onPick(input.value); } });
     return h('span', { class: 'dpick ' + cls + (disabled ? ' off' : '') }, h('span', { class: 'face', 'aria-hidden': 'true' }, face), input);
   }
+  // A to-do can repeat: marking it done records that in Done and brings it back on its next date.
+  const REPEATS = [['', 'Does not repeat'], ['week', 'Every week'], ['2weeks', 'Every 2 weeks'], ['month', 'Every month'], ['3months', 'Every 3 months'], ['year', 'Every year']];
+  const repeatLabel = (r) => { const e = REPEATS.find((x) => x[0] === r); return e && r ? e[1] : ''; };
+  function nextRepeat(r, from) {
+    const y = from.getFullYear(), m = from.getMonth(), d = from.getDate();
+    if (r === 'week') return isoDay(new Date(y, m, d + 7));
+    if (r === '2weeks') return isoDay(new Date(y, m, d + 14));
+    const add = r === 'month' ? 1 : r === '3months' ? 3 : 12;
+    const last = new Date(y, m + add + 1, 0).getDate(); // last day of the target month
+    return isoDay(new Date(y, m + add, Math.min(d, last)));
+  }
   function markDone(a) {
-    a.done = true;
-    a.doneAt = new Date().toISOString();
+    const now = new Date();
+    if (a.repeat && repeatLabel(a.repeat)) {
+      data.asks.push({ id: uid(), text: a.text, added: a.added, done: true, doneAt: now.toISOString(), due: null,
+        promise: false, wishId: null, dateId: null, forYear: null, repeat: null, fromId: a.id });
+      a.added = isoDay(now);
+      a.due = nextRepeat(a.repeat, now);
+    } else {
+      a.done = true;
+      a.doneAt = now.toISOString();
+    }
     save();
     rerender();
   }
@@ -3454,6 +3481,7 @@ button.setaside {
         if (expanded.has(a.id)) expanded.delete(a.id); else expanded.add(a.id);
         rerender();
       } }, h('div', { class: 'line' }, h('span', { class: 'tx', text: a.text }), ageChip(a)),
+      a.repeat ? h('div', { class: 'cap', text: repeatLabel(a.repeat) }) : null,
       expanded.has(a.id) ? h('div', { class: 'rowbtns' }, h('button', { type: 'button', class: 'text red', onclick: (e) => {
         e.stopPropagation();
         if (!confirm('Delete this ask?')) return;
@@ -3463,6 +3491,15 @@ button.setaside {
         rerender();
       } }, 'Delete'),
       datePick('txt', a.due ? 'Change date' : 'Set date', a.due, (v) => { a.due = v; save(); rerender(); }),
+      (() => {
+        const sel = h('select', { class: 'rsel', 'aria-label': 'Repeat', onclick: (e) => e.stopPropagation(), onchange: () => {
+          a.repeat = sel.value || null;
+          save();
+          rerender();
+        } }, REPEATS.map(([v, t]) => h('option', { value: v, text: t })));
+        sel.value = a.repeat || '';
+        return sel;
+      })(),
       a.msgId ? seeInThread({ msgId: a.msgId }, 'text') : null,
       a.due ? h('button', { type: 'button', class: 'text', onclick: (e) => {
         e.stopPropagation();
@@ -3486,6 +3523,7 @@ button.setaside {
           h('div', { class: 'body static' }, h('div', { class: 'done-tx', text: a.text }),
             at && !isNaN(at) ? h('div', { class: 'cap', text: 'done ' + at.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }) : null),
           h('button', { type: 'button', class: 'text', onclick: () => {
+            if (a.fromId) { data.asks = data.asks.filter((x) => x.id !== a.id); save(); rerender(); return; }
             a.done = false;
             a.doneAt = null;
             save();
@@ -3787,6 +3825,7 @@ button.setaside {
             if (has(data.asks, 'text', text)) { link(data.asks.find((y) => String(y.text).toLowerCase() === text.toLowerCase()), a); continue; }
             const x = { id: uid(), text, added: (a.added && parseDay(a.added)) ? String(a.added) : isoDay(new Date()),
               done: false, doneAt: null, due: isDay(a.due) ? String(a.due) : null };
+            if (repeatLabel(a.repeat)) x.repeat = a.repeat;
             if (mid(a)) x.msgId = mid(a);
             data.asks.push(x);
             added.add(x.id);
