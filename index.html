@@ -459,6 +459,19 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .clean { flex-wrap: wrap; }
 .clean .cx { flex: none; }
 .clean button.cx { min-height: 44px; font-size: 15px; padding: 0 16px; border-radius: 14px; }
+.optq { margin: 14px 4px 0; }
+.opt {
+  display: block; width: 100%; margin-top: 10px; padding: 14px 16px; min-height: 56px;
+  text-align: left; font-weight: 400; line-height: 1.4; overflow-wrap: anywhere;
+}
+.opt.good { border-color: var(--accent); background: var(--accent-soft); }
+.opt.bad { border-color: var(--red); background: var(--red-soft); }
+.opt.dim { opacity: .8; }
+.optcap { display: block; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+.optcap .kicker { display: block; margin-bottom: 2px; }
+.optcap .why { display: block; font-size: 15px; color: var(--muted); }
+.opt.good.pressed, .opt.bad.pressed, .opt.dim.pressed, .opt.good:active, .opt.bad:active, .opt.dim:active { transform: none; opacity: 1; }
+.opt.dim.pressed, .opt.dim:active { opacity: .8; }
 .passdots { display: flex; justify-content: center; gap: 8px; margin: -4px 0 4px; }
 .passdots i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--ring); }
 .passdots i.on { background: var(--accent); border-color: var(--accent); }
@@ -700,7 +713,7 @@ button.setaside {
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.6.0'; // keep in step with VERSION in sw.js
+  const APP_VERSION = '1.7.0'; // keep in step with VERSION in sw.js
   const DATA_VERSION = 5;
   const KEY = 'onething.v1';
   const THEME_KEY = 'onething.theme';
@@ -1266,6 +1279,8 @@ button.setaside {
   }
   const isObj = (x) => !!x && typeof x === 'object' && !Array.isArray(x);
   const oneOf = (v, list) => (list.includes(v) ? v : null);
+  const cleanChoices = (list) => arr(list).filter((c) => isObj(c) && str(c.text)).slice(0, 4)
+    .map((c) => ({ text: str(c.text), why: str(c.why), kind: oneOf(c.kind, ['best', 'then', 'trap']) || 'trap' }));
   const boolOrNull = (v) => (v === true || v === false ? v : null);
   const SIGN_KINDS = ['shared', 'called', 'short', 'future', 'noticed'];
   const cleanAsOf = (v) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(v || '').trim()) ? String(v).trim() : '');
@@ -1294,7 +1309,9 @@ button.setaside {
     }).filter(Boolean), []);
     out.drills = safe(() => (Array.isArray(src.drills) ? src.drills : BUILTIN_DRILLS.map((d) => ({ id: uid(), ...d })))
       .filter((d) => isObj(d) && str(d.situation)).map((d) => ({
-        ...d, id: d.id || uid(), when: str(d.when), situation: str(d.situation), better: str(d.better)
+        ...d, id: d.id || uid(), when: str(d.when), situation: str(d.situation), better: str(d.better),
+        // Optional multiple choice: one 'best', 'then' = what was actually said, 'trap' = a tempting wrong reply.
+        choices: cleanChoices(d.choices)
       })), []);
     out.tally = safe(() => arr(src.tally).filter((t) => isObj(t) && (t.kind === 'ack' || t.kind === 'defend') && t.date)
       .map((t) => ({ ...t, date: String(t.date), kind: t.kind })), []);
@@ -3510,6 +3527,7 @@ button.setaside {
   // ---------- Practice ----------
   let pIdx = -1;
   let pCountedId = null; // drill already counted during its current appearance
+  let pOrderId = null, pOrder = [], pPick = -1; // multiple choice: the drill on screen, its shuffled order, the option tapped
   // Random drill, preferring ones not yet mastered, avoiding the current one when possible.
   function pickDrill(exclude) {
     const all = arr(data.drills).map((_, i) => i);
@@ -3536,6 +3554,49 @@ button.setaside {
     };
     paint();
     const out = [h('div', { class: 'titlerow' }, h('h1', { text: 'Practice' }), titleChip)];
+    // Multiple choice when the drill has options: tap one, then every option says why.
+    const ch = arr(d.choices);
+    if (ch.length >= 2 && ch.some((c) => c.kind === 'best')) {
+      if (pOrderId !== d.id || pOrder.length !== ch.length) {
+        pOrderId = d.id;
+        pPick = -1;
+        pOrder = ch.map((_, i) => i);
+        for (let i = pOrder.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pOrder[i], pOrder[j]] = [pOrder[j], pOrder[i]]; }
+      }
+      const picked = pPick >= 0;
+      const opts = pOrder.map((i) => {
+        const c = ch[i], best = c.kind === 'best';
+        const cap = picked ? h('span', { class: 'optcap' },
+          h('span', { class: 'kicker' + (best ? ' accent' : ''), text: best ? 'This one works' : c.kind === 'then' ? 'What you said then' : 'Not this one' }),
+          c.why ? h('span', { class: 'why', text: c.why }) : null) : null;
+        return h('button', { type: 'button', class: 'opt' + (picked ? (best ? ' good' : i === pPick ? ' bad' : ' dim') : ''),
+          'aria-disabled': picked ? 'true' : null, onclick: () => {
+            if (pPick >= 0) return;
+            pPick = i;
+            if (best && pCountedId !== d.id) {
+              pCountedId = d.id;
+              if (!isObj(data.drillPass)) data.drillPass = {};
+              data.drillPass[d.id] = passes(d.id) + 1;
+              save();
+            }
+            rerender();
+          } }, h('span', { text: c.text }), cap);
+      });
+      out.push(
+        h('section', { class: 'card' },
+          d.when ? h('div', { class: 'kicker', text: d.when }) : null,
+          h('p', { class: 'situation', text: d.situation })),
+        dots,
+        h('div', { class: 'kicker optq', text: picked ? (ch[pPick].kind === 'best' ? 'That one counts.' : 'Not quite. Read the one that works.') : 'Which reply works?' }),
+        opts,
+        picked ? h('button', { type: 'button', class: 'primary full', style: 'margin-top:16px', onclick: () => {
+          pIdx = pickDrill(pIdx);
+          pCountedId = null;
+          pOrderId = null;
+          renderTab(true);
+        } }, 'Next') : null);
+      return out;
+    }
     const reply = h('textarea', { id: 'p-reply', rows: 4, autocomplete: 'off' });
     const results = h('div', { class: 'results' });
     const safety = h('div');
@@ -3715,6 +3776,7 @@ button.setaside {
           // Ids of everything this import adds, so a failed save can take back exactly those.
           const added = new Set(), newSecs = new Set();
           let na = 0, nd = 0, nr = 0;
+          const drillOld = []; // [id, choices, better] of drills this import changed, to put back if the save fails
           // msgId links an entry to a message in the thread. A matching entry without one gets the file's (counted as "linked").
           const mid = (x) => (isObj(x) && typeof x.msgId === 'string' && str(x.msgId) ? str(x.msgId) : null);
           const linked = [];
@@ -3739,8 +3801,18 @@ button.setaside {
           }
           for (const x of arr(obj.drills)) {
             const situation = str(x && x.situation);
-            if (!situation || has(data.drills, 'situation', situation)) continue;
-            const d = { id: uid(), when: str(x.when), situation, better: str(x.better) };
+            if (!situation) continue;
+            const fresh = cleanChoices(x.choices);
+            const cur = data.drills.find((y) => String(y.situation).toLowerCase() === situation.toLowerCase());
+            if (cur) {
+              if (fresh.length && JSON.stringify(fresh) !== JSON.stringify(arr(cur.choices))) {
+                drillOld.push([cur.id, arr(cur.choices), cur.better]);
+                cur.choices = fresh;
+                if (str(x.better)) cur.better = str(x.better);
+              }
+              continue;
+            }
+            const d = { id: uid(), when: str(x.when), situation, better: str(x.better), choices: fresh };
             data.drills.push(d);
             added.add(d.id);
             nr++;
@@ -3790,8 +3862,9 @@ button.setaside {
           }
           const parts = [[na, 'to-do', 'to-dos'], [nw, 'wish', 'wishes'], [ni, 'date idea', 'date ideas'], [nm, 'memory', 'memories'], [nd, 'calendar date', 'calendar dates'],
             [nr, 'drill', 'drills'], [nc, 'card item', 'card items']].filter(([n]) => n > 0).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
-          const result = parts.length ? `Added ${parts.join(', ')}${linked.length ? `, linked ${linked.length}` : ''}.`
-            : linked.length ? `Linked ${linked.length}.` : 'Nothing new to add.';
+          const upd = drillOld.length ? `Updated ${drillOld.length} ${drillOld.length === 1 ? 'drill' : 'drills'}.` : '';
+          const result = (parts.length ? `Added ${parts.join(', ')}${linked.length ? `, linked ${linked.length}` : ''}.`
+            : linked.length ? `Linked ${linked.length}.` : upd ? '' : 'Nothing new to add.') + (upd ? (parts.length || linked.length ? ' ' : '') + upd : '');
           data = migrate(data);
           const k = key;
           save().then((ok) => {
@@ -3807,6 +3880,7 @@ button.setaside {
               const lids = new Set(linked.map((x) => x.id)); // migrate() above made new objects: match by id
               const cardItems = data.herCard.sections.flatMap((sc) => sc.items);
               for (const x of [...data.asks, ...data.notes, ...cardItems]) if (lids.has(x.id)) delete x.msgId;
+              for (const [id, ch, better] of drillOld) { const dr = data.drills.find((y) => y.id === id); if (dr) { dr.choices = ch; dr.better = better; } }
             }
             rerender();
             setMoreMsg(ok ? result : 'Nothing was added.');
