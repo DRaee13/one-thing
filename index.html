@@ -262,6 +262,10 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .results:empty { margin-top: 0; }
 .flag { border-radius: 16px; padding: 12px 14px; margin-bottom: 10px; background: var(--amber-soft); }
 .flag.red { background: var(--red-soft); }
+.flag.ok { background: var(--accent-soft); padding: 9px 14px; }
+.flag.ok .fh { color: var(--accent); font-weight: 600; }
+.similar { margin-top: 14px; }
+.similar .situation { font-size: 17px; }
 .flag .fh { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; color: var(--amber); }
 .flag.red .fh { color: var(--red); }
 .flag .fh .dot { background: currentColor; }
@@ -720,7 +724,7 @@ button.setaside {
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.8.0'; // keep in step with VERSION in sw.js
+  const APP_VERSION = '1.9.0'; // keep in step with VERSION in sw.js
   const DATA_VERSION = 5;
   const KEY = 'onething.v1';
   const THEME_KEY = 'onething.theme';
@@ -1563,7 +1567,35 @@ button.setaside {
 
   // Remembers which flags each results box already shows, so only new ones animate in.
   const shownFlags = new WeakMap();
+  // Practice "Your own": every rule as a row, a tick when kept, a flag when broken.
+  const CHECKLIST = [
+    ['Her feeling first', 'No acknowledgement'], ['Short', 'Too long'], ['No "but"', 'But'],
+    ['No evidence', 'Evidence'], ['No labels', 'Labels'], ['About her, not you', 'About you'],
+    ['Not asking for credit', 'Asking for credit'], ['No fixing', 'Fixing'], ['No chasing', 'Chasing'], ['No jokes', 'Joke']
+  ];
+  function renderChecklist(box, draft) {
+    const r = check(draft, false);
+    const words = norm(draft).trim() ? norm(draft).trim().split(/\s+/).length : 0;
+    if (!words) { box.replaceChildren(); return; }
+    const byName = new Map(r.flags.map((f) => [f.name, f]));
+    const rows = CHECKLIST.map(([label, flagName]) => {
+      // A reply under four words cannot show her feeling yet.
+      const f = byName.get(flagName) || (flagName === 'No acknowledgement' && words < 4
+        ? { name: flagName, reason: 'Start with her feeling, in her words.' } : null);
+      if (!f) return h('div', { class: 'flag ok' }, h('div', { class: 'fh' }, icon('check'), h('span', { text: label })));
+      return h('div', { class: 'flag' + (f.red ? ' red' : '') },
+        h('div', { class: 'fh' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('span', { text: label })),
+        h('div', { class: 'fr', text: f.reason }),
+        f.detail ? h('div', { class: 'fd', text: f.detail }) : null);
+    });
+    const broken = rows.filter((el) => !el.classList.contains('ok')).length;
+    const head = broken ? h('div', { class: 'kicker optq', text: `${plural(broken, 'thing')} to change` })
+      : h('div', { class: 'clean' }, icon('checkCircle'), h('span', { class: 'grow', text: 'Every rule kept. Send it. Then stop.' }));
+    box.replaceChildren(head, ...rows);
+  }
+
   function renderChecks(box, draft, withHour, opt) {
+    if (opt && opt.checklist) { renderChecklist(box, draft); return; }
     const r = check(draft, withHour);
     const prev = shownFlags.get(box) || new Set();
     const now = new Set();
@@ -3574,10 +3606,64 @@ button.setaside {
     const pool = fresh.length ? fresh : others.length ? others : all;
     return pool[Math.floor(Math.random() * pool.length)];
   }
+  // Practice "Your own": typed text lives only in memory, never in saved data.
+  let pMode = 'drills', pOwnSaid = '', pOwnReply = '';
+  const STOP = new Set('that this with what your have just from they them were when will would about there their been dont didnt cant wont youre im ive its know like really want feel felt said tell told time then than because always never also only even much more some something going thing things okay yeah'.split(' '));
+  const keyWords = (t) => new Set(norm(t).toLowerCase().replace(/'/g, '').split(/[^a-z]+/).filter((w) => w.length >= 4 && !STOP.has(w)));
+  // The drill whose situation shares the most words with what she said (at least two).
+  function similarDrill(said) {
+    const want = keyWords(said);
+    if (want.size < 2) return null;
+    let best = null, bestN = 1;
+    for (const d of arr(data.drills)) {
+      const have = keyWords((d.situation || '') + ' ' + (d.when || ''));
+      let n = 0;
+      for (const w of want) if (have.has(w)) n++;
+      if (n > bestN) { best = d; bestN = n; }
+    }
+    return best;
+  }
+  function practiceSeg() {
+    return h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Practice mode', style: 'margin-top:12px' },
+      [['drills', 'Drills'], ['own', 'Your own']].map(([v, t]) => h('button', { type: 'button', role: 'radio',
+        'aria-checked': String(pMode === v), onclick: () => { if (pMode === v) return; pMode = v; renderTab(false); } }, t)));
+  }
+  function screenPracticeOwn() {
+    const said = h('textarea', { id: 'po-said', rows: 3, autocomplete: 'off' });
+    const reply = h('textarea', { id: 'po-reply', rows: 4, autocomplete: 'off' });
+    said.value = pOwnSaid; reply.value = pOwnReply;
+    const results = h('div', { class: 'results' });
+    const safety = h('div');
+    const similar = h('div');
+    const paintSimilar = () => {
+      const d = similarDrill(said.value);
+      if (!d) { similar.replaceChildren(); return; }
+      const bestChoice = arr(d.choices).find((c) => c.kind === 'best');
+      const line = (bestChoice && bestChoice.text) || d.better;
+      similar.replaceChildren(h('section', { class: 'reveal similar' },
+        h('div', { class: 'kicker accent', text: 'A similar moment' }),
+        h('p', { class: 'situation', text: d.situation }),
+        line ? h('div', { class: 'kicker', style: 'margin-top:10px', text: 'A reply that works' }) : null,
+        line ? h('div', { text: line }) : null));
+    };
+    const lc = liveCheck({ fields: [said, reply], draft: reply, results, safety, coaching: [similar], withHour: false,
+      checkOpt: { checklist: true } });
+    said.addEventListener('input', () => { pOwnSaid = said.value; paintSimilar(); });
+    reply.addEventListener('input', () => { pOwnReply = reply.value; });
+    paintSimilar();
+    const out = [h('h1', { text: 'Practice' }), practiceSeg(),
+      h('label', { class: 'field', for: 'po-said', text: 'What she sent (not saved)' }), said,
+      h('label', { class: 'field', for: 'po-reply', text: 'Your reply (not saved)' }), reply,
+      safety, results, similar,
+      h('button', { type: 'button', class: 'text wide', onclick: () => { pOwnSaid = ''; pOwnReply = ''; renderTab(false); } }, 'Clear')];
+    lc.update();
+    return out;
+  }
   function screenPractice() {
+    if (pMode === 'own') return screenPracticeOwn();
     const drills = arr(data.drills);
     if (!drills.length) {
-      return [h('h1', { text: 'Practice' }),
+      return [h('h1', { text: 'Practice' }), practiceSeg(),
         h('p', { class: 'small', text: 'No drills yet. Import your starter file from More.' })];
     }
     if (pIdx < 0 || pIdx >= drills.length) { pIdx = pickDrill(-1); pCountedId = null; }
@@ -3591,7 +3677,7 @@ button.setaside {
       dots.setAttribute('aria-label', `Passed ${Math.min(n, 3)} of 3`);
     };
     paint();
-    const out = [h('div', { class: 'titlerow' }, h('h1', { text: 'Practice' }), titleChip)];
+    const out = [h('div', { class: 'titlerow' }, h('h1', { text: 'Practice' }), titleChip), practiceSeg()];
     // Multiple choice when the drill has options: tap one, then every option says why.
     const ch = arr(d.choices);
     if (ch.length >= 2 && ch.some((c) => c.kind === 'best')) {
